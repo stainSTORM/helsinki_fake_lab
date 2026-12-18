@@ -1,6 +1,6 @@
 """arkirino: the robot arm of the Helsinki lab."""
 
-from dataclasses import field
+from dataclasses import dataclass, field
 from typing import Annotated
 
 import koil
@@ -11,17 +11,17 @@ from trajectories import WAYPOINTS
 # =========================================================================== #
 # arkirino: the robot arm                                                     #
 # =========================================================================== #
-# Named trajectories and a gripper. Nothing physical: a trajectory moves six joint angles
-# and the 3D view follows.
+# Named trajectories and a swappable gripper. Nothing physical: a trajectory moves six joint
+# angles and the 3D view follows.
 arkirino_app = App(
     "arkirino",
     "0.1.0",
-    description="Fairino FR5 robot arm: saved trajectories and a gripper.",
+    description="Fairino FR5 robot arm: saved trajectories and a swappable gripper.",
     effects=Effects.IRREVERSIBLE,
 )
 
-# Copy of apps/fairino-controller/models/fairino_robot.glb (assets must be inside the app's
-# directory). Re-copy when fairino_model.py regenerates it.
+# fairino-controller's FR5 with the line's grippers under its tcp node, written by
+# testing/arkirino_gripper.py from the stainSTORM_CAD STEP. Re-run it when either changes.
 arkirino_app.register_asset("arm", "models/fairino_robot.glb")
 
 JOINTS = [f"joint_{index}" for index in range(1, 7)]
@@ -32,6 +32,31 @@ TRAJECTORIES = list(WAYPOINTS)
 
 #: rad/s at 100 % speed
 FULL_SPEED = 2.0
+
+
+@dataclass(frozen=True)
+class Gripper:
+    """A tool the flange can carry. ``node`` is its node under ``tcp`` in the arm's model."""
+
+    vendor: str
+    name: str
+    node: str | None
+    grip_seconds: float
+
+    @property
+    def label(self) -> str:
+        return f"{self.vendor} {self.name}".strip()
+
+
+#: Mountable grippers by model code. Adding one: an entry here and its node in the model.
+GRIPPERS: dict[str, Gripper] = {
+    "EPG50-060-0PF-L200-C0-O-A-P65-C35-B.1": Gripper(
+        "Jodell", "EPG50-060", "gripper_epg50", 0.3
+    ),
+    "none": Gripper("", "Bare flange", None, 0.0),
+}
+#: The Helsinki line's gripper.
+DEFAULT_GRIPPER = "EPG50-060-0PF-L200-C0-O-A-P65-C35-B.1"
 
 
 def _between(a: list[float], b: list[float], t: float) -> list[float]:
@@ -58,8 +83,9 @@ TEACH_POINTS: list[tuple[str, list[float]]] = [
 class TrajectoryState:
     """Trajectories, arm pose and gripper.
 
-    ``joints``, ``targets`` and ``speeds`` (rad/s) are keyed ``joint_1`` to ``joint_6``; the
-    3D ``Robot`` animates from joints to targets. ``taught`` holds the trajectories taught
+    ``gripper`` is the mounted model code (a key of ``GRIPPERS``), ``gripper_label`` its
+    name. ``joints``, ``targets`` and ``speeds`` (rad/s) are keyed ``joint_1`` to
+    ``joint_6``; the 3D ``Robot`` animates from joints to targets. ``taught`` holds the trajectories taught
     since start (built-in ones: end pose only). ``teaching``, ``teach_points`` and
     ``teach_places`` describe the one being taught.
     """
@@ -68,6 +94,9 @@ class TrajectoryState:
     current_position: str = "home"
     #: index into ``current_position``'s waypoints: the last when in, 0 when backed out
     waypoint: int = 0
+    gripper: str = DEFAULT_GRIPPER
+    gripper_label: str = GRIPPERS[DEFAULT_GRIPPER].label
+    available_grippers: list[str] = field(default_factory=lambda: list(GRIPPERS))
     gripping: bool = False
     joints: dict[str, float] = field(default_factory=lambda: dict.fromkeys(JOINTS, 0.0))
     targets: dict[str, float] = field(
@@ -186,6 +215,9 @@ TEACH_PANEL = """
       <div className="relative h-[28rem] min-w-0 shrink-0 overflow-hidden rounded-2xl border bg-linear-to-b from-muted/50 to-background shadow-sm @4xl:h-auto @4xl:flex-1">
         <Scene camera="iso" height="100%">
           <Robot id="arm" src={self.assets.arm} joints={self.trajectories.joints} animateTo={self.trajectories.targets} speed={self.trajectories.speeds}>
+            <Visible node="gripper_epg50" on={self.trajectories.gripper == "EPG50-060-0PF-L200-C0-O-A-P65-C35-B.1"} />
+            <Move node="epg50_jaw_a" axis="0 -1 0" value={self.trajectories.gripping ? 0.0085 : 0.014} />
+            <Move node="epg50_jaw_b" axis="y" value={self.trajectories.gripping ? 0.0085 : 0.014} />
             <Glow node="link_6" on={task.ask != null} color="warning" />
             <Popout node="link_6" open={task.ask != null} title="Teach point">
               <Text size="sm">Guide me to the next point</Text>
@@ -358,15 +390,23 @@ def teach_trajectory(
         state.teaching = ""
 
 
+def _mounted(state: TrajectoryState) -> Gripper:
+    gripper = GRIPPERS[state.gripper]
+    if gripper.node is None:
+        raise RuntimeError("No gripper is mounted.")
+    return gripper
+
+
 @arkirino_app.action
 def grip(state: TrajectoryState) -> None:
     """Grip
 
     Closes the gripper to hold an object
     """
-    koil.sleep(0.3)
+    gripper = _mounted(state)
+    koil.sleep(gripper.grip_seconds)
     state.gripping = True
-    print(f"[arkirino] gripped at {state.current_position}")
+    print(f"[arkirino] {gripper.name} gripped at {state.current_position}")
 
 
 @arkirino_app.action
@@ -375,9 +415,33 @@ def ungrip(state: TrajectoryState) -> None:
 
     Opens the gripper to release an object
     """
-    koil.sleep(0.3)
+    gripper = _mounted(state)
+    koil.sleep(gripper.grip_seconds)
     state.gripping = False
-    print(f"[arkirino] released at {state.current_position}")
+    print(f"[arkirino] {gripper.name} released at {state.current_position}")
+
+
+@arkirino_app.action
+def mount_gripper(
+    state: TrajectoryState,
+    model: Annotated[
+        str,
+        withStateChoices("self.trajectories.available_grippers"),
+        Description("Model code of the gripper to mount"),
+    ],
+) -> None:
+    """Mount Gripper
+
+    Swaps the tool on the arm's flange
+    """
+    if model not in GRIPPERS:
+        raise ValueError(f"Unknown gripper {model!r}. Known: {list(GRIPPERS)}")
+    if state.gripping:
+        raise RuntimeError("The gripper is holding something: release it first.")
+    koil.sleep(1.0)
+    state.gripper = model
+    state.gripper_label = GRIPPERS[model].label
+    print(f"[arkirino] mounted {state.gripper_label}")
 
 
 #: 3D scene, what a Space draws.
@@ -385,8 +449,11 @@ ARM_SCENE = """
 <Blok kind="agent" context="scene">
 <Scene camera="iso" height="100%">
   <Robot id="arm" src={self.assets.arm} joints={self.trajectories.joints} animateTo={self.trajectories.targets} speed={self.trajectories.speeds}>
-    <Glow node="link_6" on={self.trajectories.gripping} color="warning" />
-    <Popout node="link_6" trigger="hover" title="Gripper">
+    <Visible node="gripper_epg50" on={self.trajectories.gripper == "EPG50-060-0PF-L200-C0-O-A-P65-C35-B.1"} />
+    <Move node="epg50_jaw_a" axis="0 -1 0" value={self.trajectories.gripping ? 0.0085 : 0.014} />
+    <Move node="epg50_jaw_b" axis="y" value={self.trajectories.gripping ? 0.0085 : 0.014} />
+    <Glow node="gripper_epg50" on={self.trajectories.gripping} color="warning" />
+    <Popout node="link_6" trigger="hover" title={self.trajectories.gripper_label}>
       <Text size="sm">{self.trajectories.gripping ? "Holding a slide" : "Open"} at {self.trajectories.current_position}</Text>
     </Popout>
   </Robot>
@@ -398,6 +465,7 @@ ARM_SCENE = """
 ARM_PANEL = """
 <Blok kind="agent" context="panel">
   <local name="speed" kind="STRING" default="30" />
+  <local name="tool" kind="STRING" default="" />
   <div className="flex flex-col gap-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-col gap-0.5">
@@ -443,13 +511,24 @@ ARM_PANEL = """
           </foreach>
         </div>
         <div className="flex flex-col gap-2 border-t pt-3">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-medium">Gripper</span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-col">
+              <span className="text-sm font-medium">Gripper</span>
+              <span className="truncate text-xs text-muted-foreground">{self.trajectories.gripper_label}</span>
+            </div>
             <span className={self.trajectories.gripping ? "text-xs font-medium text-warning" : "text-xs text-muted-foreground"}>{self.trajectories.gripping ? "closed" : "open"}</span>
           </div>
           <div className="flex gap-1.5">
             <Button variant={self.trajectories.gripping ? "default" : "outline"} icon="minimize" className="flex-1" disabled={self.trajectories.gripping || gripping.running} onClick={self.grip() into gripping}>Grip</Button>
             <Button variant={self.trajectories.gripping ? "outline" : "default"} icon="maximize" className="flex-1" disabled={!self.trajectories.gripping || releasing.running} onClick={self.ungrip() into releasing}>Release</Button>
+          </div>
+          <div className="flex gap-1.5">
+            <Select bind={tool} size="sm" className="min-w-0 flex-1" placeholder="Swap gripper">
+              <foreach items={self.trajectories.available_grippers} let="model" key={model}>
+                <SelectItem value={model} label={model} />
+              </foreach>
+            </Select>
+            <Button variant="outline" size="sm" icon="refresh-cw" disabled={tool == "" || tool == self.trajectories.gripper || self.trajectories.gripping || mounting.running} onClick={self.mount_gripper(model: tool) into mounting}>Mount</Button>
           </div>
         </div>
       </div>
@@ -478,6 +557,9 @@ ARM_PANEL = """
 
     <if when={moving.failed}>
       <Alert variant="destructive" icon="alert-triangle" title="Move failed">{moving.error}</Alert>
+    </if>
+    <if when={mounting.failed}>
+      <Alert variant="destructive" icon="alert-triangle" title="Mount failed">{mounting.error}</Alert>
     </if>
   </div>
 </Blok>
