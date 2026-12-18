@@ -5,8 +5,8 @@ description = "Serves the Helsinki lab's seven apps together (lab.py); each app 
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "arkitekt[all]>=19.0.0",
-    "mikro[xarray]>=15.0.0",
+    "arkitekt[all]>=19.9.0",
+    "mikro[table,xarray]>=16.2.0",
     "numpy",
     "opencv-python-headless",
     "scikit-image",

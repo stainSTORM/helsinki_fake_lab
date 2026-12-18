@@ -12,6 +12,7 @@ from arkitekt import App, Description, Task
 from mikro import Mikro
 from mikro.api.schema import AxisType
 from mikro.arkitekt.specs import LabelMask, RGBImage
+from mikro.scalars import DerivationKey
 
 # =========================================================================== #
 # starmist: the segmenter                                                     #
@@ -50,10 +51,10 @@ def segment_image(
     )
 
     task.progress(80, "Storing the labels")
-    result = mikro.create_array_dataset(
+    result = mikro.create_derived_array_dataset(
         data=labels,
         scales=[],
-        name="nuclei",
+        key=DerivationKey("nuclei"),
         axes=image.carried_axes(plane),
         derived_from=[image.derive_projection(plane, value_relation="CATEGORIZED")],
     )

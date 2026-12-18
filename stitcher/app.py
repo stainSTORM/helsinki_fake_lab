@@ -9,6 +9,7 @@ from arkitekt import App, Description, Task
 from mikro import Mikro, dataset_arrays
 from mikro.api.schema import AxisType
 from mikro.arkitekt.specs import RGBImage
+from mikro.scalars import DerivationKey
 
 # =========================================================================== #
 # stitcher: the stitcher                                                      #
@@ -66,10 +67,10 @@ def stitch_images(
     mosaic = xr.DataArray(np.concatenate(tiles, axis=2), dims=("c", "y", "x"))
     # same pyramid as the tiles
     data, scales = dataset_arrays(mosaic, levels=4, method="mean")
-    dataset = mikro.create_array_dataset(
+    dataset = mikro.create_derived_array_dataset(
         data=data,
         scales=scales,
-        name=f"stitched ({len(tiles)} tiles)",
+        key=DerivationKey("stitched"),
         axes=["c", "y", "x"],
         derived_from=derived_from,
     )

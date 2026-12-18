@@ -16,8 +16,10 @@ from mikro.api.schema import (
     ColumnRole,
     DatasetIdentifiesInput,
     TableLens,
+    ValueRelation,
 )
 from mikro.arkitekt.specs import LabelMask, RGBImage
+from mikro.scalars import DerivationKey
 
 # =========================================================================== #
 # analyzer: the stain analyzer                                                #
@@ -172,8 +174,12 @@ def measure_cells(
     )
 
     task.progress(80, "Storing the table")
-    table = mikro.create_table_dataset(
-        name=f"Cells of {labels.name}" if labels.name else "Cells",
+    table = mikro.create_derived_table_dataset(
+        key=DerivationKey("cells"),
+        derived_from=[
+            lens.derive(kind="UNMAPPABLE", value_relation=ValueRelation.MEASURED, reason="per cell")
+            for lens in (labels, image)
+        ],
         data=columns,
         columns=[
             # rows are keyed by the cell's id in the labels

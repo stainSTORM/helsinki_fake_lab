@@ -21,7 +21,7 @@ import zarr
 import koil
 from arkitekt import App, Description, Task
 from kanne.scalars import Unit
-from lovekit import VideoStream
+from lovekit import VideoStreamInput
 from lovekit.api.schema import Stream
 from lovekit.lovekit import Lovekit
 from mikro import Mikro, dataset_arrays, space_2d
@@ -453,8 +453,8 @@ async def stream_live_view(
     are made in a thread: all apps of a run share this event loop.
     """
     rng = np.random.default_rng()
-    declared = VideoStream(
-        LIVE_STREAM,
+    declared = VideoStreamInput(
+        key=LIVE_STREAM,
         title="Live view",
         description="FRAME camera.",
         max_framerate=LIVE_FPS,
@@ -473,7 +473,7 @@ async def stream_live_view(
                 frame = await asyncio.to_thread(
                     render_live_frame, x, y, z, camera.exposure_ms, rng
                 )
-                await published.video(LIVE_STREAM).send(frame)
+                await published[declared].send(frame)
             if camera.streaming != camera.live:
                 camera.streaming = camera.live
             # a frame takes 30-70 ms, sleep the rest of the tick

@@ -5,8 +5,8 @@ description = "Measures how much of a slide is stained."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "arkitekt[all]>=19.0.0",
-    "mikro[xarray]>=15.0.0",
+    "arkitekt[all]>=19.9.0",
+    "mikro[table,xarray]>=16.2.0",
     "numpy>=2.5.5",
     "scikit-image>=0.26.0",
 ]
